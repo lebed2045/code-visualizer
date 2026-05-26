@@ -1,0 +1,993 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Codebase Map — treemap</title>
+<style>
+  :root {
+    --bg: #0c1117;
+    --bg2: #141b24;
+    --panel: #1a232f;
+    --line: #2a3645;
+    --text: #d6dde6;
+    --muted: #7c8a99;
+    --hl: #ffe27a;
+    --ai: #b48cff;
+    --core: #6dd58c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #app { position: relative; height: 100vh; }
+
+  header {
+    position: absolute; top: 0; left: 0; right: 0; height: 48px;
+    background: rgba(20, 27, 36, 0.88); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 10px; padding: 0 16px;
+    backdrop-filter: blur(8px); z-index: 5;
+  }
+  header .crumbs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; flex-wrap: wrap; }
+  header .crumb { color: var(--muted); cursor: pointer; padding: 4px 8px; border-radius: 4px; white-space: nowrap; font-size: 12px; background: none; border: 0; font: inherit; }
+  header .crumb:hover { background: var(--bg2); color: var(--text); }
+  header .crumb.cur { color: var(--hl); background: rgba(255, 226, 122, 0.08); }
+  header .sep { color: var(--line); font-size: 11px; }
+  header input[type=text] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    padding: 6px 10px; border-radius: 4px; font: inherit; outline: none; width: 200px;
+  }
+  header input[type=text]:focus { border-color: var(--hl); }
+  header select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    padding: 6px 8px; border-radius: 4px; font: inherit; outline: none;
+  }
+  header .hint { color: var(--muted); font-size: 11px; }
+
+  main { position: absolute; inset: 48px 0 0 0; overflow: hidden; background: radial-gradient(ellipse at center, #11171f 0%, #0a0e14 100%); }
+  svg.pack { width: 100%; height: 100%; display: block; cursor: grab; }
+  svg.pack.grabbing { cursor: grabbing; }
+  .node rect { cursor: pointer; transition: stroke-width .15s, fill-opacity .15s; vector-effect: non-scaling-stroke; }
+  .node rect.folder { fill-opacity: 0.55; stroke-opacity: 0.75; stroke-width: 1.2; }
+  .node rect.module { fill-opacity: 0.22; stroke-opacity: 0.95; stroke-width: 2; }
+  .node rect.file { fill-opacity: 0.78; stroke-opacity: 0.55; stroke-width: 0.6; }
+  .node rect.method { fill-opacity: 0.65; stroke-opacity: 0.45; stroke-width: 0.5; }
+  .node rect.filebody { fill-opacity: 0.18; stroke-opacity: 0.30; stroke-width: 0.5; }
+  .node rect.root { fill: none; stroke: #2a3645; stroke-width: 1; }
+  .node rect:hover { stroke-width: 3; stroke: var(--hl); fill-opacity: 0.9; }
+  .node rect.dim { fill-opacity: 0.04; stroke-opacity: 0.10; }
+  .node rect.match { stroke: var(--hl); stroke-width: 2.5; }
+  .node text {
+    pointer-events: none; user-select: none;
+    fill: var(--text); font-family: inherit; text-anchor: start;
+    paint-order: stroke; stroke: rgba(0,0,0,0.55); stroke-width: 2.4px; stroke-linejoin: round;
+  }
+  .node text.module-label { font-weight: 700; }
+  .node text.module-meta { fill: rgba(255,255,255,0.65); font-weight: 500; }
+  .node text.folder-label { fill: rgba(255,255,255,0.92); font-weight: 600; stroke-width: 1.6px; }
+  .node text.folder-meta { fill: rgba(255,255,255,0.55); font-weight: 400; stroke-width: 1.4px; }
+  .node text.module-meta { stroke-width: 1.8px; }
+  .node text.file-name { fill: #0a0e14; stroke: rgba(255,255,255,0.35); stroke-width: 1.8px; font-weight: 600; }
+  .node text.file-meta { fill: #0a0e14; stroke: rgba(255,255,255,0.25); stroke-width: 1.4px; font-weight: 500; }
+  .node.muted { opacity: 0.35; }
+
+  /* Glimpse: any node deeper than the focus's direct children is rendered as a
+     muted blue-tinted ghost rectangle. The descendants of the focus that get
+     "cards" (direct children) keep their original module color. */
+  .node.glimpse rect {
+    fill: #6c89b0 !important;
+    fill-opacity: 0.12 !important;
+    stroke: #88a8d0 !important;
+    stroke-opacity: 0.22 !important;
+  }
+  .node.glimpse rect:hover {
+    fill-opacity: 0.30 !important;
+    stroke-opacity: 0.65 !important;
+  }
+
+  /* Module/folder/file description block, rendered via <foreignObject>.
+     foreignObject must let clicks pass through to the <rect> beneath it.
+     All sizes are in em so they scale with the inline font-size set per-card
+     (which we set to (Npx * vbScale) so it stays constant on screen at any zoom). */
+  .node foreignObject { pointer-events: none; }
+  /* All dimensions in em so they scale linearly with the inline font-size we set
+     per-card (which equals "14px * vbScale" → stays visually constant at any zoom). */
+  /* overflow:hidden + line-clamp on .note guarantee the description never spills
+     past the card boundary regardless of summary length. */
+  .module-card { color: rgba(255,255,255,0.96); font-family: inherit; user-select: none; pointer-events: none; height: 100%; display: flex; flex-direction: column; justify-content: flex-start; padding: 0.7em 1em 1em 1em; box-sizing: border-box; overflow: hidden; }
+  .module-card .kind-label { text-transform: uppercase; letter-spacing: 0.18em; font-size: 0.62em; font-weight: 600; color: rgba(255,255,255,0.55); margin-bottom: 0.2em; }
+  /* No text-shadow on cards — at deep zoom levels the em-based shadow blur still
+     rendered too heavy and created the appearance of duplicated text. Background
+     opacity provides enough contrast. */
+  /* Belt-and-braces fix for the descender-clip bug ("DecayRumors" →
+     "DecavRumors"). The original CSS had overflow:hidden on h2 with
+     line-height:1.1, which chopped glyph descenders.
+     This version:
+       - drops overflow:hidden from h2 — the parent .module-card already has
+         overflow:hidden, which handles truncation at the card boundary.
+         Without it, h2's box won't ever clip descenders.
+       - keeps white-space:nowrap so long names go onto one line (parent will
+         clip the right side if needed — we accept end-clipping, no ellipsis).
+       - generous line-height (1.5) and padding-bottom (0.25em) for layout
+         spacing; with overflow:visible on h2 these are mostly cosmetic.
+       - flex-shrink: 0 so h2 always claims its natural height in the column. */
+  .module-card h2 { margin: 0 0 0.4em; padding-bottom: 0.25em; font-size: 1.55em; font-weight: 700; letter-spacing: -0.014em; line-height: 1.5; overflow: visible; white-space: nowrap; color: rgba(255,255,255,0.98); flex-shrink: 0; }
+  .module-card .meta { color: rgba(255,255,255,0.72); font-size: 0.85em; font-weight: 500; margin-bottom: 0.55em; }
+  .module-card .note { font-size: 0.96em; line-height: 1.4; color: rgba(255,255,255,0.92); max-width: 46ch; overflow: hidden; }
+  .module-card .note.empty { color: rgba(255,255,255,0.45); font-style: italic; }
+  .module-card .sig { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78em; color: rgba(255,255,255,0.78); word-break: break-all; line-height: 1.3; margin-bottom: 0.4em; }
+  .module-card.compact h2 { font-size: 1.1em; margin-bottom: 0.2em; }
+  .module-card.compact .meta { font-size: 0.72em; margin-bottom: 0.3em; }
+  .module-card.compact .note { font-size: 0.78em; line-height: 1.3; }
+  .module-card.compact .kind-label { font-size: 0.55em; }
+  .module-card.tiny h2 { font-size: 0.85em; margin: 0; }
+  .module-card.tiny .kind-label { display: none; }
+  .module-card.tiny .meta { display: none; }
+  .module-card.tiny .note { display: none; }
+
+  /* Method cards — left-aligned with end-ellipsis so the prefix (the most
+     identifying part of a method name) is preserved when the name doesn't
+     fit. Previously `text-align: center` clipped names bilaterally
+     ("CanExecuteLegally" → "uteL"), which is unrecoverable. The width-fit
+     gate in decorateNode prevents drawing the card at all below ~95px,
+     so end-ellipsis only kicks in on borderline cases. */
+  .module-card.method-card { align-items: stretch; justify-content: flex-start; text-align: left; padding: 0.6em 0.8em; }
+  /* `.method-card .kind-label` rule deleted — methods no longer carry an
+     eyebrow label since the `()` suffix on the name already reads as a function. */
+  .module-card.method-card h2 { font-size: 1.3em; margin-bottom: 0.2em; text-align: left; }
+  .module-card.method-card .meta { margin-bottom: 0.45em; font-size: 0.8em; }
+  .module-card.method-card .note { max-width: 32ch; max-height: 5em; overflow: hidden; }
+  .module-card.method-card.compact h2 { font-size: 1em; }
+  .module-card.filebody-card { align-items: stretch; justify-content: flex-start; text-align: left; opacity: 0.85; padding: 0.6em 0.8em; }
+  .module-card.filebody-card h2 { font-size: 1.05em; font-weight: 500; color: rgba(255,255,255,0.85); white-space: normal; text-overflow: clip; text-align: left; }
+  .module-card.filebody-card .note { font-size: 0.82em; color: rgba(255,255,255,0.65); }
+
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 30;
+    background: rgba(20, 27, 36, 0.96); border: 1px solid var(--line); border-radius: 4px;
+    padding: 7px 10px; font-size: 12px; max-width: 320px;
+    transform: translate(-50%, calc(-100% - 12px));
+    opacity: 0; transition: opacity .12s;
+    backdrop-filter: blur(4px);
+  }
+  .tooltip.show { opacity: 1; }
+  .tooltip .name { font-weight: 600; }
+  .tooltip .ns { color: var(--muted); font-size: 10px; word-break: break-all; }
+  .tooltip .meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .tooltip .summary { color: var(--text); font-size: 11px; margin-top: 4px; line-height: 1.4; }
+
+  .panel {
+    position: absolute; top: 48px; right: 0; bottom: 0; width: 480px;
+    background: var(--panel); border-left: 1px solid var(--line);
+    transform: translateX(100%); transition: transform .25s ease;
+    z-index: 20; display: flex; flex-direction: column;
+  }
+  .panel.open { transform: none; }
+  .panel header {
+    position: static; background: var(--bg2); border-bottom: 1px solid var(--line);
+    padding: 12px 16px; display: flex; align-items: center; justify-content: space-between;
+    height: auto;
+    border-left: 4px solid var(--accent, var(--hl));
+  }
+  .panel header h2 { margin: 0; font-size: 14px; word-break: break-word; }
+  .panel header .close { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 18px; padding: 0 4px; }
+  .panel header .close:hover { color: var(--hl); }
+  .panel .body { padding: 14px 16px; overflow: auto; flex: 1; }
+  .panel .crumb { color: var(--muted); font-size: 11px; word-break: break-all; margin-bottom: 4px; }
+  .panel h3 { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; margin: 14px 0 6px; }
+  .panel .stats { display: flex; gap: 14px; margin: 8px 0; }
+  .panel .stats .num { font-size: 16px; color: var(--hl); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .panel .stats .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  .panel .desc { font-size: 12px; line-height: 1.5; }
+  .panel .desc.empty { color: var(--muted); font-style: italic; }
+  .panel .classes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .panel .cls { background: var(--bg); padding: 2px 6px; border-radius: 3px; font-size: 11px; color: var(--core); border: 1px solid var(--line); }
+  .panel .cls .kind { color: var(--muted); margin-right: 3px; font-size: 10px; }
+  /* Method outline — each method is a card stacked vertically. Signature gets
+     its own row at full width so long C# signatures don't character-wrap. */
+  .panel .methods-list { display: flex; flex-direction: column; gap: 10px; }
+  .panel .method-row {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 10px 12px; border-radius: 5px;
+    background: rgba(0,0,0,0.25); border: 1px solid transparent;
+    border-left: 2px solid rgba(180,140,255,0.35);
+    transition: background .15s, border-color .15s;
+  }
+  .panel .method-row:hover { background: rgba(0,0,0,0.4); border-left-color: var(--ai); }
+  .panel .method-row.flash { background: rgba(255,226,122,0.12); border-color: var(--hl); }
+  .panel .method-row .head { display: flex; align-items: baseline; gap: 8px; }
+  .panel .method-row .head .mname { color: var(--ai); font-weight: 600; font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .panel .method-row .head .lineno { color: var(--muted); font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .panel .method-row .head .loc { margin-left: auto; color: var(--hl); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .panel .method-row .head .bar {
+    display: inline-block; height: 3px; background: var(--ai);
+    border-radius: 2px; opacity: 0.5; margin-right: 6px; vertical-align: middle;
+  }
+  .panel .method-row .sig {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; color: rgba(214,221,230,0.85);
+    background: rgba(0,0,0,0.3); padding: 6px 8px; border-radius: 3px;
+    overflow-wrap: anywhere; line-height: 1.4; white-space: pre-wrap;
+  }
+  .panel .method-row .summary { color: var(--text); font-size: 11px; line-height: 1.45; }
+  .panel .method-row .summary.empty { color: var(--muted); font-style: italic; }
+  .panel .method-row .calls { color: var(--muted); font-size: 10px; line-height: 1.5; }
+  .panel .method-row .calls .label { color: var(--muted); margin-right: 4px; text-transform: uppercase; letter-spacing: .5px; font-size: 9px; }
+  .panel .method-row .calls a { color: var(--ai); text-decoration: none; cursor: pointer; border-bottom: 1px dotted rgba(180,140,255,.4); }
+  .panel .method-row .calls a:hover { color: var(--hl); border-bottom-color: var(--hl); }
+
+  .panel .sort-toggle { display: inline-flex; gap: 4px; margin-left: 8px; font-size: 10px; }
+  .panel .sort-toggle button { background: var(--bg); color: var(--muted); border: 1px solid var(--line); padding: 2px 7px; border-radius: 3px; cursor: pointer; font: inherit; font-size: 10px; }
+  .panel .sort-toggle button.active { color: var(--hl); border-color: var(--hl); background: rgba(255, 226, 122, 0.07); }
+
+  .legend {
+    position: absolute; bottom: 14px; left: 14px;
+    background: rgba(20, 27, 36, 0.85); border: 1px solid var(--line); border-radius: 6px;
+    padding: 8px 12px; backdrop-filter: blur(8px); z-index: 5;
+    display: flex; gap: 10px; flex-wrap: wrap; max-width: 60%; font-size: 11px;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+
+  .stats-corner {
+    position: absolute; bottom: 14px; right: 14px;
+    background: rgba(20, 27, 36, 0.85); border: 1px solid var(--line); border-radius: 6px;
+    padding: 8px 12px; backdrop-filter: blur(8px); z-index: 5;
+    color: var(--muted); font-size: 11px;
+  }
+  .stats-corner b { color: var(--text); }
+
+  .focus-banner {
+    position: absolute; top: 60px; left: 50%; transform: translateX(-50%);
+    background: rgba(20, 27, 36, 0.92); border: 1px solid var(--line);
+    border-left: 4px solid var(--accent, var(--hl));
+    border-radius: 6px; padding: 6px 14px; backdrop-filter: blur(8px); z-index: 4;
+    color: var(--text); font-size: 12px; font-weight: 600;
+    opacity: 0; pointer-events: none; transition: opacity .2s ease;
+    max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .focus-banner.show { opacity: 1; }
+  .focus-banner .meta { color: var(--muted); font-weight: 400; font-size: 11px; margin-left: 8px; }
+
+  .help {
+    position: absolute; top: 60px; right: 14px; z-index: 5;
+    background: rgba(20, 27, 36, 0.85); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 10px; backdrop-filter: blur(8px); color: var(--muted); font-size: 10px;
+    line-height: 1.5; max-width: 180px;
+  }
+  .help kbd { background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; color: var(--text); font: inherit; font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="crumbs" id="crumbs"></div>
+    <input type="text" id="search" placeholder="Search file or folder…" autocomplete="off" />
+    <select id="colormode" title="Color circles by">
+      <option value="module">Color: by module</option>
+      <option value="tests">Color: test coverage</option>
+      <option value="size">Color: file size</option>
+    </select>
+    <span class="hint">Click to zoom · Esc out</span>
+  </header>
+
+  <main>
+    <svg class="pack" id="pack"></svg>
+    <div class="focus-banner" id="focus-banner"></div>
+    <div class="help"><kbd>click</kbd> zoom in · <kbd>esc</kbd> zoom out · <kbd>↑</kbd> parent · <kbd>↓</kbd> largest child · <kbd>drag</kbd> pan · <kbd>wheel</kbd> zoom</div>
+    <div class="legend" id="legend"></div>
+    <div class="stats-corner" id="stats-corner"></div>
+  </main>
+
+  <div class="tooltip" id="tooltip"></div>
+
+  <aside class="panel" id="panel">
+    <header>
+      <h2 id="p-title">—</h2>
+      <button class="close" id="p-close">×</button>
+    </header>
+    <div class="body" id="p-body"></div>
+  </aside>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/d3-hierarchy@3"></script>
+<script>
+const DATA = /*__DATA__*/;
+
+const ROOT_DATA = { kind: "root", name: "All modules", children: DATA.modules };
+
+function annotate(node, parentPath = [], moduleNode = null) {
+  node._path = [...parentPath, node];
+  if (parentPath.length === 1) moduleNode = node;
+  node._module = moduleNode;
+  if (node.children) for (const c of node.children) annotate(c, node._path, moduleNode);
+}
+annotate(ROOT_DATA);
+
+// Tree: descend into files only when they have method children (so file→method drill works).
+// Leaves are: methods, filebody pseudo-leaves, and files with no methods.
+const root = d3.hierarchy(ROOT_DATA, d => {
+  if (d.kind === "method" || d.kind === "filebody") return null;
+  if (d.kind === "file") return (d.children && d.children.length) ? d.children : null;
+  return d.children;
+})
+.sum(d => {
+  // Give tiny methods a visibility floor — 2-line factory wrappers would otherwise
+  // collapse to 0 width when laid out next to a 110-line filebody.
+  if (d.kind === "method") return Math.max(d.lines, 5);
+  if (d.kind === "filebody") return Math.max(d.lines, 1);
+  if (d.kind === "file" && (!d.children || !d.children.length)) return Math.max(d.lines, 1);
+  return 0;
+})
+.sort((a, b) => b.value - a.value);
+
+const svg = document.getElementById("pack");
+const tooltip = document.getElementById("tooltip");
+const panel = document.getElementById("panel");
+
+let W = 0, H = 0;
+function resize() {
+  W = svg.clientWidth; H = svg.clientHeight;
+  layout();
+  render();
+  refocus(focused, false);
+}
+
+const LAYOUT_W = 1600;
+let LAYOUT_H = 1000;
+const treemap = d3.treemap()
+  .tile(d3.treemapSquarify.ratio(1))
+  .paddingOuter(d => d.depth === 0 ? 4 : (d.depth === 1 ? 6 : 3))
+  .paddingTop(d => {
+    if (d.depth === 0) return 4;
+    const kind = d.data.kind;
+    if (kind === "method" || kind === "filebody") return 0;
+    if (kind === "file") return 14;    // title strip when subdivided into methods
+    if (d.depth === 1) return 26;       // module title strip
+    if (d.depth === 2) return 18;       // top-level folder title strip
+    return 14;                          // deeper folder title strip
+  })
+  .paddingInner(d => d.depth === 0 ? 6 : 3);
+  // No .round(true) — would collapse tiny method rects (2-line methods inside a
+  // 116-line file) to zero width.
+
+function layout() {
+  const aspect = (H > 0 && W > 0) ? (W / H) : 1.6;
+  LAYOUT_H = Math.round(LAYOUT_W / aspect);
+  treemap.size([LAYOUT_W, LAYOUT_H]);
+  treemap(root);
+}
+
+const ns = "http://www.w3.org/2000/svg";
+const gAll = document.createElementNS(ns, "g");
+svg.appendChild(gAll);
+const nodeMap = new Map();
+
+let maxLines = 1;
+root.each(d => { if (d.data.kind === "file" && d.data.lines > maxLines) maxLines = d.data.lines; });
+
+let currentColorMode = "module";
+
+function colorFor(d, mode) {
+  if (d.depth === 0) return null;
+  const mod = d.data._module || d.data;
+  const baseColor = mod.color || "#888";
+  if (mode === "module") return baseColor;
+  if (d.data.kind !== "file") return baseColor;
+  if (mode === "tests") {
+    const ratio = d.data.lines > 0 ? Math.min(1, (d.data.test_lines || 0) / d.data.lines) : 0;
+    return `hsl(${(0.62 - ratio * 0.5) * 360}, 55%, 50%)`;
+  }
+  if (mode === "size") {
+    const t = Math.min(1, Math.log10(Math.max(d.data.lines, 1)) / Math.log10(maxLines));
+    return `hsl(${(0.62 - t * 0.62) * 360}, 55%, 50%)`;
+  }
+  return baseColor;
+}
+
+function escHtml(s) {
+  return (s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function rectW(d) { return d.x1 - d.x0; }
+function rectH(d) { return d.y1 - d.y0; }
+function rectCx(d) { return (d.x0 + d.x1) / 2; }
+function rectCy(d) { return (d.y0 + d.y1) / 2; }
+
+function isDescendantOf(d, ancestor) {
+  let cur = d.parent;
+  while (cur) { if (cur === ancestor) return true; cur = cur.parent; }
+  return false;
+}
+
+function render() {
+  gAll.innerHTML = "";
+  nodeMap.clear();
+  for (const d of root.descendants()) {
+    const isRoot = d.depth === 0;
+    const isModule = d.depth === 1;
+    const isFile = d.data.kind === "file";
+
+    const g = document.createElementNS(ns, "g");
+    g.setAttribute("class", "node");
+    g.setAttribute("data-depth", d.depth);
+
+    const r = document.createElementNS(ns, "rect");
+    r.setAttribute("x", d.x0);
+    r.setAttribute("y", d.y0);
+    r.setAttribute("width", Math.max(0, rectW(d)));
+    r.setAttribute("height", Math.max(0, rectH(d)));
+    // Aspect-aware corner radius. Methods and filebody can be thin slivers
+    // (a 5-LOC method next to a 60-LOC one squarifies into a tall narrow rect).
+    // With fixed rx=4 those rects render as capsules/ovals, exaggerating the
+    // corner curve and hurting size-judgment for the underlying area encoding.
+    // Cap rx to ~15% of the smaller dimension. Files/folders/modules keep
+    // their previous fixed radius — they are never that thin.
+    const wRect = Math.max(0, rectW(d));
+    const hRect = Math.max(0, rectH(d));
+    const kind = d.data.kind;
+    if (kind === "method" || kind === "filebody") {
+      r.setAttribute("rx", Math.min(4, Math.min(wRect, hRect) * 0.15));
+    } else {
+      r.setAttribute("rx", isFile ? 2 : 4);
+    }
+    if (isRoot) {
+      r.setAttribute("class", "root");
+    } else {
+      const kind = d.data.kind;
+      let cls;
+      if (kind === "method") cls = "method";
+      else if (kind === "filebody") cls = "filebody";
+      else if (isFile) cls = "file";
+      else if (isModule) cls = "module";
+      else cls = "folder";
+      r.setAttribute("class", cls);
+      const c = colorFor(d, currentColorMode);
+      r.setAttribute("fill", c);
+      r.setAttribute("stroke", c);
+    }
+    r.addEventListener("click", (e) => { e.stopPropagation(); onCircleClick(d); });
+    r.addEventListener("mouseenter", (e) => onHover(d, e));
+    r.addEventListener("mousemove", (e) => moveTooltip(e));
+    r.addEventListener("mouseleave", () => hideTooltip());
+    g.appendChild(r);
+
+    gAll.appendChild(g);
+    nodeMap.set(d, { g, rect: r });
+  }
+  applyVisibilityFor(focused);
+}
+
+// Adaptive label generator — recursive card pattern:
+// direct children of focus become cards (name + meta + description),
+// everything deeper is glimpse (no labels).
+function decorateNode(d, entry, vbScale, focusD) {
+  entry.g.querySelectorAll("text, foreignObject").forEach(t => t.remove());
+  if (d.depth === 0) return;
+
+  const w = rectW(d), h = rectH(d);
+  const screenW = w / vbScale;
+  const screenH = h / vbScale;
+  // Truncation policy (internal — not citing Tufte/Shneiderman literature here):
+  //   - Never bilateral clipping. Centered text clipped from both ends (e.g.
+  //     "uteL" from "CanExecuteLegally") is unrecoverable; the previous
+  //     `text-align: center` is now `text-align: left` so the prefix is kept.
+  //   - End-ellipsis ("CanExecu…") IS allowed — it's a real truncation but
+  //     standard IDE/file-browser practice and leaves the prefix legible.
+  //   - Below ~95px screen width even a 6-char prefix + ellipsis won't fit
+  //     readably, so drop the card entirely. The rect stays coloured (size
+  //     still encoded) and the hover tooltip gives the full name.
+  //     Caveat: hover-only recovery is weak for touch/keyboard — a future
+  //     improvement is click-to-pin or keyboard-focus reveal.
+  const kindForThreshold = d.data.kind;
+  if (kindForThreshold === "method" || kindForThreshold === "filebody") {
+    if (screenH < 14 || screenW < 95) return;
+  } else {
+    if (screenW < 18 || screenH < 10) return;
+  }
+
+  // Only the focus's direct children get a labeled card. Grandchildren = glimpse.
+  // (The focus itself is identified by the floating focus banner, not in-cell text.)
+  if (d.parent !== focusD) return;
+
+  const isFile = d.data.kind === "file";
+  const fo = document.createElementNS(ns, "foreignObject");
+  fo.setAttribute("x", d.x0);
+  fo.setAttribute("y", d.y0);
+  fo.setAttribute("width", Math.max(1, w));
+  fo.setAttribute("height", Math.max(1, h));
+
+  let sizeClass = "";
+  if (screenW < 180 || screenH < 90) sizeClass = "compact";
+  if (screenW < 110 || screenH < 50) sizeClass = "tiny";
+  const div = document.createElement("div");
+  const kindClass = d.data.kind === "method" ? " method-card"
+                  : d.data.kind === "filebody" ? " filebody-card"
+                  : "";
+  div.className = "module-card" + (sizeClass ? " " + sizeClass : "") + kindClass;
+  // Card font baseline = 14 screen-px regardless of SVG zoom. foreignObject inherits
+  // the SVG transform, so we must express font-size in SVG units = px * vbScale.
+  div.style.fontSize = (14 * vbScale) + "px";
+
+  const kind = d.data.kind;
+  let meta, note, sigHtml = "";
+  if (kind === "method") {
+    meta = `${d.data.lines.toLocaleString()} LOC`;
+    note = d.data.summary || "";
+    // Signature lives in the side panel — keeping it out of the treemap card
+    // keeps the in-cell text readable at any zoom level.
+  } else if (kind === "filebody") {
+    meta = `${d.data.lines.toLocaleString()} LOC`;
+    // Derive copy from actual file metadata when available — for a file like
+    // ScenarioData.cs (14 data classes, 1 method) the generic "Class
+    // declaration, fields, using statements" wallpaper hides what's actually
+    // in there. Fall back to the generic only when no classes are recorded.
+    const fileClasses = d.parent && d.parent.data ? (d.parent.data.classes || []) : [];
+    if (fileClasses.length > 0) {
+      const names = fileClasses.slice(0, 6).map(c => c.name).join(", ");
+      const more = fileClasses.length > 6 ? `, +${fileClasses.length - 6} more` : "";
+      note = `${fileClasses.length} type${fileClasses.length === 1 ? "" : "s"}: ${names}${more}`;
+    } else {
+      note = "Class declaration, fields, using statements — code outside any method body.";
+    }
+  } else if (isFile) {
+    const methodCount = (d.data.methods && d.data.methods.length) || 0;
+    meta = `${d.data.lines.toLocaleString()} LOC` + (methodCount ? ` · ${methodCount} methods` : "");
+    note = d.data.summary || "";
+  } else {
+    const filesIn = d.descendants().filter(n => n.data.kind === "file").length;
+    const linesIn = d.descendants().reduce((s, n) => s + (n.data.kind === "file" ? n.data.lines : 0), 0);
+    meta = `${filesIn} files · ${linesIn.toLocaleString()} LOC`;
+    note = d.data.note || "";  // only modules + curated folders have notes
+  }
+  const noteHtml = note
+    ? `<div class="note">${escHtml(note)}</div>`
+    : `<div class="note empty">(no description${isFile || kind === "method" ? " — source has no /// &lt;summary&gt;" : ""})</div>`;
+  // Eyebrow label ONLY for filebody — that node has no method-name affordance
+  // so a typed eyebrow ("FILE BODY") tells the reader what it is. Methods
+  // don't need an eyebrow: the `()` suffix on the name reads as "function"
+  // and the eyebrow was eating space the name+summary needed in small cards.
+  const eyebrow = kind === "filebody" ? `<div class="kind-label">FILE BODY</div>` : "";
+  // Method cards show name with () to read like a function. Add the call suffix here.
+  const displayName = kind === "method" ? d.data.name + "()" : d.data.name;
+  div.innerHTML = eyebrow +
+                  `<h2>${escHtml(displayName)}</h2>` +
+                  `<div class="meta">${escHtml(meta)}</div>` +
+                  sigHtml +
+                  noteHtml;
+  fo.appendChild(div);
+  entry.g.appendChild(fo);
+}
+
+function applyVisibilityFor(focusD) {
+  const safeW = Math.max(1, W);
+  const safeH = Math.max(1, H);
+  let vbScale = Math.max(viewBox.w / safeW, viewBox.h / safeH);
+  if (!isFinite(vbScale) || vbScale <= 0) return;
+  const focusDepth = focusD.depth;
+  for (const d of root.descendants()) {
+    const entry = nodeMap.get(d); if (!entry) continue;
+    const inSubtree = d === focusD || isDescendantOf(d, focusD) || focusD === root;
+    entry.g.style.display = inSubtree ? "" : "none";
+    // Glimpse: anything below the focus's direct children (grandchildren+)
+    const isGlimpse = inSubtree && d.depth > focusDepth + 1;
+    entry.g.classList.toggle("glimpse", isGlimpse);
+    if (inSubtree) decorateNode(d, entry, vbScale, focusD);
+  }
+}
+
+let focused = root;
+let viewBox = { x: 0, y: 0, w: 0, h: 0 };
+
+function refocus(d, animate = true) {
+  focused = d;
+  // Fit the rect into viewport with 4% margin, preserving viewport aspect
+  const pad = 0.96;
+  const nodeW = Math.max(1, rectW(d));
+  const nodeH = Math.max(1, rectH(d));
+  const viewAspect = (H > 0 ? W / H : 1.6);
+  let vbW, vbH;
+  if (nodeW / nodeH > viewAspect) {
+    vbW = nodeW / pad;
+    vbH = vbW / viewAspect;
+  } else {
+    vbH = nodeH / pad;
+    vbW = vbH * viewAspect;
+  }
+  const cx = rectCx(d);
+  const cy = rectCy(d);
+  const target = { x: cx - vbW/2, y: cy - vbH/2, w: vbW, h: vbH };
+  if (animate) {
+    const start = { ...viewBox };
+    const t0 = performance.now();
+    const dur = 600;
+    function step(t) {
+      const k = Math.min(1, (t - t0) / dur);
+      const e = k < 0.5 ? 2*k*k : 1 - Math.pow(-2*k+2, 2)/2;
+      viewBox = {
+        x: start.x + (target.x - start.x) * e,
+        y: start.y + (target.y - start.y) * e,
+        w: start.w + (target.w - start.w) * e,
+        h: start.h + (target.h - start.h) * e,
+      };
+      svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+      if (k < 1) requestAnimationFrame(step);
+      else applyVisibilityFor(focused);
+    }
+    requestAnimationFrame(step);
+  } else {
+    viewBox = target;
+    svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+    applyVisibilityFor(focused);
+  }
+  renderCrumbs();
+  updateStatsCorner();
+  updateFocusBanner();
+  writeUrlHash();
+  // Auto-open side panel whenever the focus lands on a file — gives the user
+  // the full method outline alongside the treemap, no extra click needed.
+  if (d.data.kind === "file") showPanel(d);
+  else if (panel.classList.contains("open")) hidePanel();
+}
+
+function updateFocusBanner() {
+  const banner = document.getElementById("focus-banner");
+  if (focused === root) { banner.classList.remove("show"); return; }
+  const mod = focused.data._module || focused.data;
+  const accent = mod && mod.color ? mod.color : "var(--hl)";
+  banner.style.setProperty("--accent", accent);
+  const filesIn = focused.descendants().filter(n => n.data.kind === "file").length;
+  const linesIn = focused.descendants().reduce((s, n) => s + (n.data.kind === "file" ? n.data.lines : 0), 0);
+  banner.innerHTML = `${escHtml(focused.data.name)}<span class="meta">${filesIn} files · ${linesIn.toLocaleString()} LOC</span>`;
+  banner.classList.add("show");
+}
+
+function onCircleClick(d) {
+  // Click on the focused node itself → zoom out one level
+  if (d === focused && d.parent) {
+    refocus(d.parent);
+    if (panel.classList.contains("open")) hidePanel();
+    return;
+  }
+  // Walk up to the direct child of the current focus, so clicks anywhere within
+  // a module always drill into that module first (not straight to a deep leaf).
+  let target = d;
+  while (target.parent && target.parent !== focused) target = target.parent;
+  // Methods + filebody are leaf details inside a file — clicking them is
+  // equivalent to clicking the file (focus file + open panel).
+  if (target.data.kind === "method" || target.data.kind === "filebody") {
+    target = target.parent;
+  }
+  if (target.data.kind === "file") {
+    refocus(target);
+    showPanel(target);
+    return;
+  }
+  refocus(target);
+  if (panel.classList.contains("open")) hidePanel();
+}
+
+svg.addEventListener("click", (e) => {
+  if (e._wasPan) return;
+  if (focused.parent) refocus(focused.parent);
+  if (panel.classList.contains("open")) hidePanel();
+});
+
+function largestVisibleChild(d) {
+  if (!d.children) return null;
+  return d.children.reduce((best, c) => (!best || c.r > best.r) ? c : best, null);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+  if (e.key === "Escape") {
+    if (panel.classList.contains("open")) { hidePanel(); return; }
+    if (focused.parent) refocus(focused.parent);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (focused.parent) refocus(focused.parent);
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    const child = largestVisibleChild(focused);
+    if (child) {
+      if (child.data.kind === "file") { refocus(child); showPanel(child); }
+      else refocus(child);
+    }
+  }
+});
+
+function renderCrumbs() {
+  const c = document.getElementById("crumbs"); c.innerHTML = "";
+  const chain = [];
+  let cur = focused;
+  while (cur) { chain.unshift(cur); cur = cur.parent; }
+  chain.forEach((node, i) => {
+    if (i > 0) {
+      const sep = document.createElement("span"); sep.className = "sep"; sep.textContent = "›";
+      c.appendChild(sep);
+    }
+    const el = document.createElement("button");
+    el.className = "crumb" + (i === chain.length - 1 ? " cur" : "");
+    el.textContent = node.data.name;
+    el.onclick = () => refocus(node);
+    c.appendChild(el);
+  });
+}
+
+function updateStatsCorner() {
+  const d = focused;
+  const filesIn = d.descendants().filter(n => n.data.kind === "file").length;
+  const linesIn = d.descendants().reduce((s, n) => s + (n.data.kind === "file" ? n.data.lines : 0), 0);
+  const testsIn = d.descendants().reduce((s, n) => s + (n.data.kind === "file" ? (n.data.test_lines || 0) : 0), 0);
+  document.getElementById("stats-corner").innerHTML =
+    `<b>${filesIn.toLocaleString()}</b> files · <b>${linesIn.toLocaleString()}</b> LOC · <b>${testsIn.toLocaleString()}</b> test LOC`;
+}
+
+function onHover(d, e) {
+  const kind = d.data.kind;
+  const node = d.data;
+  let content = `<div class="name">${escHtml(node.name)}</div>`;
+  if (kind === "method") {
+    if (node.signature) content += `<div class="ns">${escHtml(node.signature)}</div>`;
+    content += `<div class="meta">method · ${node.lines.toLocaleString()} LOC</div>`;
+    if (node.summary) content += `<div class="summary">${escHtml(node.summary).slice(0,200)}${node.summary.length > 200 ? "…" : ""}</div>`;
+  } else if (kind === "filebody") {
+    content += `<div class="meta">file body · ${node.lines.toLocaleString()} LOC · class header, fields, usings</div>`;
+  } else if (kind === "file") {
+    if (node.namespace) content += `<div class="ns">${escHtml(node.namespace)}</div>`;
+    content += `<div class="meta">${node.lines.toLocaleString()} LOC · ${(node.test_lines||0).toLocaleString()} test LOC · ${node.methods?.length || 0} methods</div>`;
+    if (node.summary) content += `<div class="summary">${escHtml(node.summary).slice(0,140)}${node.summary.length > 140 ? "…" : ""}</div>`;
+  } else if (d.depth > 0) {
+    const filesIn = d.descendants().filter(n => n.data.kind === "file").length;
+    const linesIn = d.descendants().reduce((s,n) => s + (n.data.kind === "file" ? n.data.lines : 0), 0);
+    const testsIn = d.descendants().reduce((s,n) => s + (n.data.kind === "file" ? (n.data.test_lines||0) : 0), 0);
+    const folder = d.depth === 1 ? "module" : "folder";
+    content += `<div class="meta">${folder} · ${filesIn} file${filesIn!==1?'s':''} · ${linesIn.toLocaleString()} LOC · ${testsIn.toLocaleString()} test LOC</div>`;
+    if (d.depth === 1 && node.note) content += `<div class="summary">${escHtml(node.note)}</div>`;
+    else if (node.note) content += `<div class="summary">${escHtml(node.note)}</div>`;
+  }
+  tooltip.innerHTML = content;
+  moveTooltip(e);
+  tooltip.classList.add("show");
+}
+function moveTooltip(e) {
+  tooltip.style.left = e.clientX + "px";
+  tooltip.style.top = e.clientY + "px";
+}
+function hideTooltip() { tooltip.classList.remove("show"); }
+
+let panelSortMode = "loc";  // "loc" | "source"
+
+function renderMethodRows(methods, mode) {
+  const sorted = mode === "source"
+    ? [...methods].sort((a, b) => (a.start || 0) - (b.start || 0))
+    : [...methods].sort((a, b) => (b.lines || 0) - (a.lines || 0));
+  const maxLoc = Math.max(1, ...methods.map(m => m.lines || 1));
+  return sorted.map(m => {
+    const barW = Math.max(2, Math.round((m.lines / maxLoc) * 50));
+    const lineno = m.start ? `<span class="lineno">L${m.start}</span>` : "";
+    const summaryHtml = m.summary
+      ? `<div class="summary">${escHtml(m.summary)}</div>`
+      : `<div class="summary empty">(no /// &lt;summary&gt;)</div>`;
+    let callsHtml = "";
+    if (m.calls && m.calls.length) {
+      callsHtml += `<div class="calls"><span class="label">calls →</span> ${m.calls.map(c => `<a data-jump="${escHtml(c)}">${escHtml(c)}</a>`).join(", ")}</div>`;
+    }
+    if (m.called_by && m.called_by.length) {
+      callsHtml += `<div class="calls"><span class="label">← called by</span> ${m.called_by.map(c => `<a data-jump="${escHtml(c)}">${escHtml(c)}</a>`).join(", ")}</div>`;
+    }
+    return `<div class="method-row" data-method="${escHtml(m.name)}">
+      <div class="head">
+        <span class="mname">${escHtml(m.name)}</span>
+        ${lineno}
+        <span class="loc"><span class="bar" style="width:${barW}px"></span>${m.lines} LOC</span>
+      </div>
+      ${m.signature ? `<div class="sig">${escHtml(m.signature)}</div>` : ""}
+      ${summaryHtml}
+      ${callsHtml}
+    </div>`;
+  }).join("");
+}
+
+function showPanel(d) {
+  const node = d.data;
+  const mod = d.data._module;
+  document.getElementById("p-title").textContent = node.name;
+  document.querySelector(".panel header").style.setProperty("--accent", mod ? mod.color : "var(--hl)");
+  const summary = node.summary
+    ? `<div class="desc">${escHtml(node.summary)}</div>`
+    : `<div class="desc empty">(no /// &lt;summary&gt; in source — showing structure only)</div>`;
+  const classes = node.classes && node.classes.length
+    ? `<h3>Classes / types</h3><div class="classes">${node.classes.map(c => `<span class="cls"><span class="kind">${c.kind}</span>${escHtml(c.name)}</span>`).join("")}</div>`
+    : "";
+  let methodsHtml = "";
+  if (node.methods && node.methods.length) {
+    const rows = renderMethodRows(node.methods, panelSortMode);
+    methodsHtml = `<h3>Methods (${node.methods.length})
+        <span class="sort-toggle">
+          <button data-sort="loc"    class="${panelSortMode === 'loc'    ? 'active' : ''}">by LOC</button>
+          <button data-sort="source" class="${panelSortMode === 'source' ? 'active' : ''}">source order</button>
+        </span></h3>
+      <div class="methods-list" id="method-rows">${rows}</div>`;
+  } else {
+    methodsHtml = `<h3>Methods</h3><div class="desc empty">No methods detected.</div>`;
+  }
+  document.getElementById("p-body").innerHTML = `
+    <div class="crumb">${escHtml(node.rel)}</div>
+    <div class="crumb">namespace ${escHtml(node.namespace) || "<i>none</i>"} · module ${mod ? mod.name : "—"}</div>
+    <div class="stats">
+      <div><div class="num">${node.lines.toLocaleString()}</div><div class="lbl">LOC</div></div>
+      <div><div class="num">${(node.test_lines||0).toLocaleString()}</div><div class="lbl">test LOC</div></div>
+      <div><div class="num">${node.methods?.length || 0}</div><div class="lbl">methods</div></div>
+    </div>
+    ${summary}
+    ${classes}
+    ${methodsHtml}
+  `;
+  // Wire sort toggle
+  document.querySelectorAll(".panel .sort-toggle button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      panelSortMode = btn.getAttribute("data-sort");
+      const rowsEl = document.getElementById("method-rows");
+      if (rowsEl) rowsEl.innerHTML = renderMethodRows(node.methods, panelSortMode);
+      document.querySelectorAll(".panel .sort-toggle button").forEach(b => b.classList.toggle("active", b === btn));
+      wireJumps(node);
+    });
+  });
+  wireJumps(node);
+  panel.classList.add("open");
+}
+
+function wireJumps(node) {
+  document.querySelectorAll(".panel .calls a[data-jump]").forEach(a => {
+    a.addEventListener("click", () => {
+      const target = a.getAttribute("data-jump");
+      const row = document.querySelector(`.method-row[data-method="${target}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.classList.add("flash");
+        setTimeout(() => row.classList.remove("flash"), 1200);
+      }
+    });
+  });
+}
+function hidePanel() { panel.classList.remove("open"); }
+document.getElementById("p-close").addEventListener("click", hidePanel);
+
+document.getElementById("search").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  let firstMatch = null;
+  let matches = 0;
+  for (const d of root.descendants()) {
+    const entry = nodeMap.get(d); if (!entry) continue;
+    entry.rect.classList.remove("dim", "match");
+    if (!q) continue;
+    const name = (d.data.name || "").toLowerCase();
+    const nsstr = (d.data.namespace || "").toLowerCase();
+    const sum = (d.data.summary || "").toLowerCase();
+    const hit = d.data.kind === "file" && (name.includes(q) || nsstr.includes(q) || sum.includes(q));
+    if (hit) {
+      entry.rect.classList.add("match");
+      matches++;
+      if (!firstMatch) firstMatch = d;
+    } else if (d.data.kind === "file") {
+      entry.rect.classList.add("dim");
+    }
+  }
+  if (firstMatch && matches > 0) refocus(firstMatch.parent || root);
+});
+
+document.getElementById("colormode").addEventListener("change", (e) => {
+  currentColorMode = e.target.value;
+  for (const d of root.descendants()) {
+    const entry = nodeMap.get(d); if (!entry) continue;
+    if (d.depth === 0) continue;
+    const c = colorFor(d, currentColorMode);
+    entry.rect.setAttribute("fill", c);
+    entry.rect.setAttribute("stroke", c);
+  }
+});
+
+function renderLegend() {
+  const l = document.getElementById("legend");
+  for (const m of DATA.modules) {
+    const span = document.createElement("span");
+    span.innerHTML = `<i style="background:${m.color}"></i>${m.name} <span style="color:var(--text)">${m.lines.toLocaleString()}</span>`;
+    l.appendChild(span);
+  }
+}
+
+let panState = null;
+let panMoved = false;
+svg.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  panState = { x: e.clientX, y: e.clientY, vbX: viewBox.x, vbY: viewBox.y };
+  panMoved = false;
+  svg.classList.add("grabbing");
+});
+window.addEventListener("mousemove", (e) => {
+  if (!panState) return;
+  const dx = (e.clientX - panState.x) * (viewBox.w / svg.clientWidth);
+  const dy = (e.clientY - panState.y) * (viewBox.h / svg.clientHeight);
+  if (Math.abs(e.clientX - panState.x) + Math.abs(e.clientY - panState.y) > 3) panMoved = true;
+  viewBox.x = panState.vbX - dx;
+  viewBox.y = panState.vbY - dy;
+  svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+});
+window.addEventListener("mouseup", () => {
+  if (panState) { panState = null; svg.classList.remove("grabbing"); }
+});
+// Suppress synthetic click after a real drag
+svg.addEventListener("click", (e) => { if (panMoved) { e.stopImmediatePropagation(); e._wasPan = true; panMoved = false; } }, true);
+
+let wheelRefreshT = null;
+function refreshLabelsForCurrentView() {
+  // Find the smallest non-file ancestor whose rect encloses the viewport center AND fills enough of the view
+  const cx = viewBox.x + viewBox.w / 2;
+  const cy = viewBox.y + viewBox.h / 2;
+  let bestFocus = root;
+  let bestArea = Infinity;
+  for (const d of root.descendants()) {
+    if (d.data.kind === "file") continue;
+    if (cx < d.x0 || cx > d.x1 || cy < d.y0 || cy > d.y1) continue;
+    const area = rectW(d) * rectH(d);
+    const fillRatio = Math.min(rectW(d) / viewBox.w, rectH(d) / viewBox.h);
+    if (fillRatio < 0.4) continue;
+    if (area < bestArea) { bestArea = area; bestFocus = d; }
+  }
+  applyVisibilityFor(bestFocus);
+}
+svg.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const factor = Math.exp(e.deltaY * 0.0015);
+  const rect = svg.getBoundingClientRect();
+  const mx = viewBox.x + (e.clientX - rect.left) / rect.width * viewBox.w;
+  const my = viewBox.y + (e.clientY - rect.top) / rect.height * viewBox.h;
+  viewBox.x = mx - (mx - viewBox.x) * factor;
+  viewBox.y = my - (my - viewBox.y) * factor;
+  viewBox.w *= factor; viewBox.h *= factor;
+  svg.setAttribute("viewBox", `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`);
+  clearTimeout(wheelRefreshT);
+  wheelRefreshT = setTimeout(refreshLabelsForCurrentView, 80);
+}, { passive: false });
+
+// URL hash: encode focused path as #/Mod/Folder/file.cs
+function pathOf(d) {
+  const parts = [];
+  let cur = d;
+  while (cur && cur.parent) { parts.unshift(cur.data.name); cur = cur.parent; }
+  return parts.join("/");
+}
+function findByPath(parts) {
+  let cur = root;
+  for (const p of parts) {
+    if (!cur.children) return null;
+    const next = cur.children.find(c => c.data.name === p);
+    if (!next) return null;
+    cur = next;
+  }
+  return cur;
+}
+function writeUrlHash() {
+  const p = pathOf(focused);
+  const newHash = p ? "#/" + p : "";
+  if (location.hash !== newHash) history.replaceState(null, "", newHash || location.pathname);
+}
+function readUrlHash() {
+  const h = location.hash.replace(/^#\/?/, "");
+  if (!h) return null;
+  return findByPath(h.split("/").filter(Boolean));
+}
+window.addEventListener("hashchange", () => {
+  const target = readUrlHash() || root;
+  if (target !== focused) refocus(target);
+});
+
+window.addEventListener("resize", resize);
+renderLegend();
+resize();
+render();
+const initial = readUrlHash() || root;
+refocus(initial, false);
+</script>
+</body>
+</html>

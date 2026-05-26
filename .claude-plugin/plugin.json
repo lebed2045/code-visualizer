@@ -1,0 +1,8 @@
+{
+  "name": "codemap",
+  "description": "Visualize any codebase as a single-file interactive HTML treemap. Adds /codemap slash command. Size = LOC, drill into folders → files → methods, intra-file call graph for C#.",
+  "version": "0.1.0",
+  "author": {
+    "name": "codemap contributors"
+  }
+}

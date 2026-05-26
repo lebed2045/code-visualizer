@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+
+# generated output (users may run codemap inside the repo for self-mapping;
+# the generated files don't belong in source control)
+codemap.html
+codemap.json
