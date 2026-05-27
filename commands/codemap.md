@@ -4,59 +4,46 @@ argument-hint: [path] [--tests DIR] [--ignore NAME] [--open]
 allowed-tools: [Bash, Read]
 ---
 
-# /codemap — Codebase Visualization
+# /codemap
 
-Build a self-contained interactive HTML treemap of the current project (or any subfolder), then open it in the browser.
+Build an interactive HTML treemap of the user's current project (or any subfolder), then tell the user where the output landed.
 
 ## Arguments
 
 User invocation: `$ARGUMENTS`
 
-Pass-through options:
-- `path` — folder to map (default: current working directory)
-- `--tests DIR` — optional folder containing tests; matches `<Name>Tests.*` / `<Name>.test.*` files to their target and shows coverage rollup (repeatable)
-- `--ignore NAME` — extra folder name to skip (repeatable, in addition to the built-in skip list: `node_modules`, `bin`, `obj`, `build`, `dist`, etc.)
-- `--open` — open the generated HTML in the default browser after writing
-- `--no-json` — skip writing `codemap.json` (only emit the HTML)
+If empty, default to `.` (the cwd).
 
-## Instructions
+## How to run
 
-When this command is invoked:
+The codemap Python package lives at `~/.claude/skills/codemap/codemap/` (this is a symlink to the actual source repo at `~/dev_local/codemap-skill/`). Run it from the user's cwd so output writes into their project, not the skill folder:
 
-1. **Locate the codemap installation.** This skill lives in `~/.claude/skills/codemap/` (or wherever the user cloned it). The runner is `python -m codemap`, but you need the skill's `codemap/` package on `sys.path`.
+```bash
+PYTHONPATH="$HOME/.claude/skills/codemap" python3 -m codemap ${ARGUMENTS:-.}
+```
 
-   Resolve the path with:
-   ```bash
-   CODEMAP_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]:-$0}")")/.."
-   ```
-   If `BASH_SOURCE` isn't usable, fall back to `~/.claude/skills/codemap` or `~/.claude/plugins/*/skills/codemap`.
+Stderr prints a one-line summary per module. Capture the output path (`codemap.html`) from the last "wrote" line. By default the tool also writes `codemap.json` — pass `--no-json` if the user doesn't want it.
 
-2. **Run the tool from the user's current working directory** so output lands in their project (not in the skill folder):
-   ```bash
-   cd "$USER_CWD" && PYTHONPATH="$CODEMAP_DIR" python3 -m codemap $ARGUMENTS
-   ```
-   (If `$ARGUMENTS` is empty, default to `.` — i.e. the cwd.)
+## Options (pass-through)
 
-3. **Report two things back to the user:**
-   - The path to the generated `codemap.html` (absolute path so they can `open` it).
-   - A one-line summary of what was found: total modules, total LOC, total files. Pull these numbers from the stderr output of the run.
+- `path` — folder to map (default: cwd)
+- `--out FILE` — output HTML path (default: `./codemap.html`)
+- `--tests DIR` — folder with tests for `<Name>Tests.*` rollup (repeatable)
+- `--ignore NAME` — extra folder to skip (repeatable; built-in skips include `node_modules`, `bin`, `obj`, `build`, `dist`, `vendor`, `.venv`, `Library`, `Temp`, `Logs`, etc.)
+- `--open` — open the result in the default browser
+- `--no-json` — skip writing `codemap.json`
+- `--quiet` — suppress progress output
 
-4. **If the user asked for `--open`**, the tool already opened the browser. Just confirm.
+## After running
 
-5. **If the tool errors** (e.g. "no source files found"), check whether the user is in the expected project root. Suggest pointing it at a specific subfolder (e.g. `/codemap src/` or `/codemap Assets/Scripts`).
+Tell the user the absolute path to `codemap.html` so they can open it. If `--open` was passed, the browser is already opening — just confirm.
 
-## What you get
+If the tool prints "no source files found", suggest pointing at a specific subfolder (e.g. `/codemap src` or `/codemap Assets/Scripts`).
 
-A single HTML file (`codemap.html`) you can open offline, attach to a PR, or paste in Slack. It contains:
-- A recursive treemap where rectangle area = lines of code.
-- Drill-down: click any folder/file to zoom in.
-- Per-file details panel: namespace, classes, methods, summary docs.
-- Per-method panel: signature, intra-file call graph (calls / called by), source location.
-- Color modes: by module, by test coverage, by depth.
+## What's inside
 
-## Languages
+Per node visible in the treemap:
+- **C# files**: namespace, classes, methods (with intra-file call graph), `<summary>` doc comments.
+- **Other source files** (.py .ts .tsx .js .go .rs .java .swift .rb .php .cpp .lua .vue .svelte and more): LOC only, no method drill-down.
 
-- **C#** — full extraction: namespace, classes, methods (with intra-file call graph), `<summary>` doc comments.
-- **Everything else** — LOC-only (file appears in the treemap, no method drill-down). Supported extensions include `.py .ts .tsx .js .go .rs .java .kt .swift .rb .php .cpp .lua .vue .svelte` and more.
-
-Want deeper parsing for another language? Add a `parse_<lang>_file()` to `codemap/parser.py` following the C# pattern.
+Source repo: `~/dev_local/codemap-skill/` — edit there, changes apply immediately via the symlink.
