@@ -1,0 +1,6 @@
+{
+  "name": "claude-codebase-map-tests",
+  "private": true,
+  "scripts": { "test": "node leaf-labels.test.js" },
+  "devDependencies": { "playwright": "^1.55.0" }
+}

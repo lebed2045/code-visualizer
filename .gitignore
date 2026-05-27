@@ -3,7 +3,12 @@ __pycache__/
 .venv/
 .DS_Store
 
-# generated output (users may run codemap inside the repo for self-mapping;
-# the generated files don't belong in source control)
-codemap.html
-codemap.json
+# generated output at repo root (users may run codemap inside the repo for
+# self-mapping; the generated files don't belong in source control).
+# Slash-prefix anchors to repo root so codemap/template.html stays tracked.
+/*.html
+/*.json
+
+# nested test setups
+tests/node_modules/
+tests/*.png

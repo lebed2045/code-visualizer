@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Code City</title>
+<style>
+  :root {
+    --bg: #0a0e14;
+    --bg2: #141b24;
+    --panel: rgba(20, 27, 36, 0.92);
+    --panel-solid: #141b24;
+    --line: #2a3645;
+    --text: #d6dde6;
+    --muted: #7c8a99;
+    --hl: #ffe27a;
+    --ai: #b48cff;
+    --core: #6dd58c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #scene { position: fixed; inset: 0; }
+  canvas { display: block; }
+
+  /* Top-left HUD */
+  .hud {
+    position: fixed; top: 14px; left: 14px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; backdrop-filter: blur(8px);
+    width: 280px; z-index: 10;
+  }
+  .hud h1 { font-size: 14px; margin: 0 0 4px; }
+  .hud p { color: var(--muted); margin: 0 0 10px; font-size: 11px; }
+  .hud .controls { display: flex; flex-direction: column; gap: 8px; }
+  .hud label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; }
+  .hud select, .hud input[type=text] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    padding: 6px 8px; border-radius: 4px; font: inherit; outline: none;
+  }
+  .hud input[type=text]:focus, .hud select:focus { border-color: var(--hl); }
+  .hud button {
+    background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    padding: 6px 10px; border-radius: 4px; cursor: pointer; font: inherit;
+  }
+  .hud button:hover { border-color: var(--hl); color: var(--hl); }
+  .hud .legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 4px; }
+  .hud .legend span { display: inline-flex; align-items: center; font-size: 11px; color: var(--muted); gap: 4px; }
+  .hud .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+
+  /* Top-right link bar */
+  .linkbar {
+    position: fixed; top: 14px; right: 14px; z-index: 10;
+    display: flex; gap: 8px;
+  }
+  .linkbar a {
+    background: var(--panel); border: 1px solid var(--line); padding: 6px 12px;
+    border-radius: 6px; color: var(--text); text-decoration: none; font-size: 12px;
+    backdrop-filter: blur(8px);
+  }
+  .linkbar a:hover { border-color: var(--hl); color: var(--hl); }
+
+  /* Tooltip */
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 20;
+    background: var(--panel-solid); border: 1px solid var(--line); border-radius: 4px;
+    padding: 6px 10px; font-size: 12px; max-width: 320px;
+    transform: translate(-50%, calc(-100% - 12px));
+    opacity: 0; transition: opacity .12s;
+  }
+  .tooltip.show { opacity: 1; }
+  .tooltip .name { font-weight: 600; }
+  .tooltip .meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .tooltip .ns { color: var(--muted); font-size: 10px; word-break: break-all; }
+
+  /* Side panel */
+  .panel {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 380px;
+    background: var(--panel-solid); border-left: 1px solid var(--line);
+    transform: translateX(100%); transition: transform .25s ease;
+    z-index: 15; display: flex; flex-direction: column;
+  }
+  .panel.open { transform: none; }
+  .panel header {
+    padding: 14px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .panel header h2 { margin: 0; font-size: 14px; word-break: break-word; }
+  .panel header .close { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 18px; padding: 0 4px; }
+  .panel header .close:hover { color: var(--hl); }
+  .panel .body { padding: 14px 18px; overflow: auto; flex: 1; }
+  .panel .crumb { color: var(--muted); font-size: 11px; word-break: break-all; margin-bottom: 8px; }
+  .panel h3 { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; margin: 14px 0 6px; }
+  .panel .stats { display: flex; gap: 14px; margin: 8px 0; }
+  .panel .stats div { font-variant-numeric: tabular-nums; }
+  .panel .stats .num { font-size: 16px; color: var(--hl); font-weight: 600; }
+  .panel .stats .lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  .panel .desc { font-size: 12px; line-height: 1.5; }
+  .panel .desc.empty { color: var(--muted); font-style: italic; }
+  .panel .classes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .panel .cls { background: var(--bg); padding: 2px 6px; border-radius: 3px; font-size: 11px; color: var(--core); border: 1px solid var(--line); }
+  .panel .cls .kind { color: var(--muted); margin-right: 3px; font-size: 10px; }
+  .panel table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .panel table th, .panel table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .panel table th { color: var(--muted); font-weight: 500; font-size: 10px; text-transform: uppercase; letter-spacing: .6px; }
+  .panel table td.loc { text-align: right; color: var(--hl); font-variant-numeric: tabular-nums; width: 50px; }
+  .panel table td.sig { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .panel table td.sig .mname { color: var(--ai); font-weight: 600; }
+  .panel table td.sum { color: var(--text); }
+  .panel table td.sum.empty { color: var(--muted); font-style: italic; }
+
+  /* Bottom hint */
+  .hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    color: var(--muted); font-size: 11px; background: var(--panel); border: 1px solid var(--line);
+    padding: 6px 12px; border-radius: 14px; backdrop-filter: blur(8px); z-index: 5;
+  }
+  .hint kbd {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 3px;
+    padding: 1px 5px; font-size: 10px; font-family: ui-monospace, monospace;
+  }
+
+  /* Loader */
+  .loader {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: var(--bg); color: var(--muted); font-size: 12px; z-index: 100;
+    transition: opacity .3s; pointer-events: none;
+  }
+  .loader.hidden { opacity: 0; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="scene"></div>
+<div class="loader" id="loader">Building city...</div>
+
+<div class="hud">
+  <h1>Code City</h1>
+  <p id="meta-line">—</p>
+  <div class="controls">
+    <div>
+      <label for="search">Search file or folder</label>
+      <input type="text" id="search" placeholder="e.g. BountyRegistry" autocomplete="off" />
+    </div>
+    <div>
+      <label for="colormode">Color buildings by</label>
+      <select id="colormode">
+        <option value="module">Module</option>
+        <option value="tests">Test coverage (cool=untested)</option>
+        <option value="size">File size (cool=small)</option>
+        <option value="methods">Method count</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button id="reset-cam" style="flex:1">Reset camera</button>
+      <button id="top-down" style="flex:1">Top-down</button>
+    </div>
+    <div>
+      <label>Modules in this city</label>
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+</div>
+
+<div class="linkbar">
+  <a href="architecture-viz.html">← Drill-down view</a>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<aside class="panel" id="panel">
+  <header>
+    <h2 id="p-title">—</h2>
+    <button class="close" id="p-close">×</button>
+  </header>
+  <div class="body" id="p-body"></div>
+</aside>
+
+<div class="hint">
+  <kbd>drag</kbd> rotate · <kbd>scroll</kbd> zoom · <kbd>right-drag</kbd> pan · <kbd>click</kbd> building
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = /*__DATA__*/;
+
+// =====================================================================
+// SQUARIFIED TREEMAP (Bruls-Huijsen-van Wijk)
+// =====================================================================
+function squarify(items, x0, y0, x1, y1) {
+  // items: [{value, ref}], non-empty. Returns [{ref, x, y, w, h}].
+  const result = [];
+  let sorted = items.filter(i => i.value > 0).sort((a,b) => b.value - a.value);
+  if (!sorted.length) return result;
+  const total = sorted.reduce((s,i) => s+i.value, 0);
+  let x = x0, y = y0, w = x1-x0, h = y1-y0;
+  if (w <= 0 || h <= 0) return result;
+  const scale = (w * h) / total;
+
+  let row = [];
+  let rowSum = 0;
+
+  function worstAspect(rowItems, rowVal, side) {
+    const sumScaled = rowVal * scale;
+    let worst = 0;
+    for (const r of rowItems) {
+      const a = r.value * scale;
+      const ratio = Math.max((side*side*a)/(sumScaled*sumScaled), (sumScaled*sumScaled)/(side*side*a));
+      if (ratio > worst) worst = ratio;
+    }
+    return worst;
+  }
+  function emitRow() {
+    if (!row.length) return;
+    const sumScaled = rowSum * scale;
+    const side = Math.min(w, h);
+    const thickness = sumScaled / side;
+    let pos = 0;
+    if (w >= h) {
+      for (const r of row) {
+        const ww = (r.value * scale) / thickness;
+        result.push({ ref: r.ref, value: r.value, x: x + pos, y: y, w: ww, h: thickness });
+        pos += ww;
+      }
+      y += thickness; h -= thickness;
+    } else {
+      for (const r of row) {
+        const hh = (r.value * scale) / thickness;
+        result.push({ ref: r.ref, value: r.value, x: x, y: y + pos, w: thickness, h: hh });
+        pos += hh;
+      }
+      x += thickness; w -= thickness;
+    }
+    row = [];
+    rowSum = 0;
+  }
+
+  for (const item of sorted) {
+    const side = Math.min(w, h);
+    if (row.length === 0) {
+      row.push(item);
+      rowSum += item.value;
+    } else {
+      const cur = worstAspect(row, rowSum, side);
+      const nxt = worstAspect([...row, item], rowSum + item.value, side);
+      if (nxt <= cur) {
+        row.push(item); rowSum += item.value;
+      } else {
+        emitRow();
+        row.push(item); rowSum += item.value;
+      }
+    }
+  }
+  emitRow();
+  return result;
+}
+
+// =====================================================================
+// BUILD CITY DATA: walk tree, produce { buildings: [...], platforms: [...] }
+// =====================================================================
+const CITY_SIZE = 100;          // city occupies 100x100 on the ground
+const PAD_BASE = 0.6;           // padding inside each district
+const PAD_DECAY = 0.85;
+const HEIGHT_SCALE = 0.55;      // building height = sqrt(loc) * scale
+const PLATFORM_HEIGHT = 0.18;   // each district platform thickness
+
+function moduleColorFor(node) {
+  // Walk up to find module. We pre-set node._module during build.
+  return node._module ? node._module.color : "#888";
+}
+
+function buildCity() {
+  const buildings = [];
+  const platforms = [];
+
+  // Top level: squarify all modules together so they form one city
+  const modItems = DATA.modules.map(m => ({ value: Math.max(m.lines, 1), ref: m }));
+  const modRects = squarify(modItems, 0, 0, CITY_SIZE, CITY_SIZE);
+
+  for (const mr of modRects) {
+    mr.ref._module = mr.ref;   // self-reference for color lookup
+    placeNode(mr.ref, mr.x, mr.y, mr.x + mr.w, mr.y + mr.h, 0, mr.ref);
+  }
+
+  function placeNode(node, x0, y0, x1, y1, depth, mod) {
+    node._module = mod;
+    if (node.kind === "file") {
+      const w = x1 - x0;
+      const h = y1 - y0;
+      if (w <= 0.1 || h <= 0.1) return;
+      const heightUnits = Math.max(0.6, Math.sqrt(Math.max(node.lines, 1)) * HEIGHT_SCALE);
+      buildings.push({
+        node, mod,
+        x: (x0 + x1) / 2,
+        z: (y0 + y1) / 2,
+        w: Math.max(0.4, w * 0.92),
+        d: Math.max(0.4, h * 0.92),
+        height: heightUnits,
+        baseY: depth * PLATFORM_HEIGHT
+      });
+      return;
+    }
+    // Folder: emit a platform, recurse into children
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 0.05 || h <= 0.05) return;
+    platforms.push({
+      node, mod, depth,
+      x: (x0 + x1) / 2, z: (y0 + y1) / 2,
+      w: w, d: h, y: depth * PLATFORM_HEIGHT
+    });
+    if (!node.children || !node.children.length) return;
+    const pad = PAD_BASE * Math.pow(PAD_DECAY, depth);
+    const ix0 = x0 + pad, iy0 = y0 + pad, ix1 = x1 - pad, iy1 = y1 - pad;
+    if (ix1 - ix0 <= 0 || iy1 - iy0 <= 0) return;
+    const items = node.children.map(c => ({ value: Math.max(c.lines, 1), ref: c }));
+    const rects = squarify(items, ix0, iy0, ix1, iy1);
+    for (const r of rects) {
+      placeNode(r.ref, r.x, r.y, r.x + r.w, r.y + r.h, depth + 1, mod);
+    }
+  }
+
+  return { buildings, platforms };
+}
+
+// =====================================================================
+// THREE.JS SCENE
+// =====================================================================
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0e14);
+scene.fog = new THREE.Fog(0x0a0e14, 120, 300);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.getElementById("scene").appendChild(renderer.domElement);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 800);
+const HOME_POS = new THREE.Vector3(80, 70, 80);
+camera.position.copy(HOME_POS);
+camera.lookAt(0, 0, 0);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.09;
+controls.minDistance = 8;
+controls.maxDistance = 220;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.target.set(CITY_SIZE/2 - 50, 0, CITY_SIZE/2 - 50);
+
+// Lights
+scene.add(new THREE.AmbientLight(0x6080a0, 0.4));
+const sun = new THREE.DirectionalLight(0xfff0d8, 1.05);
+sun.position.set(60, 90, 40);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -90;
+sun.shadow.camera.right = 90;
+sun.shadow.camera.top = 90;
+sun.shadow.camera.bottom = -90;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 220;
+sun.shadow.bias = -0.0008;
+scene.add(sun);
+// rim light from opposite for definition
+const rim = new THREE.DirectionalLight(0x5fb3ff, 0.18);
+rim.position.set(-50, 40, -60);
+scene.add(rim);
+
+// Ground
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x12181f, roughness: 0.95, metalness: 0.0 });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.02;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// Subtle grid
+const grid = new THREE.GridHelper(400, 80, 0x1a232f, 0x1a232f);
+grid.position.y = 0;
+grid.material.opacity = 0.4;
+grid.material.transparent = true;
+scene.add(grid);
+
+// Move whole city so it's centered on origin
+const cityGroup = new THREE.Group();
+cityGroup.position.set(-CITY_SIZE/2, 0, -CITY_SIZE/2);
+scene.add(cityGroup);
+
+// =====================================================================
+// BUILD MESHES
+// =====================================================================
+const { buildings, platforms } = buildCity();
+const buildingMeshes = []; // for raycasting
+const buildingByMesh = new Map();
+
+// Platforms: stacked, slightly tinted by module
+const platformGeo = new THREE.BoxGeometry(1, 1, 1);
+for (const p of platforms) {
+  const c = new THREE.Color(p.mod.color);
+  // darken & desaturate by depth so deeper districts are darker
+  const hsl = {};
+  c.getHSL(hsl);
+  hsl.l = Math.max(0.04, hsl.l * (0.18 - p.depth * 0.02));
+  hsl.s = Math.max(0.05, hsl.s * 0.4);
+  const pc = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l);
+  const mat = new THREE.MeshStandardMaterial({ color: pc, roughness: 0.9, metalness: 0.0 });
+  const mesh = new THREE.Mesh(platformGeo, mat);
+  mesh.scale.set(p.w, PLATFORM_HEIGHT, p.d);
+  mesh.position.set(p.x, p.y + PLATFORM_HEIGHT/2, p.z);
+  mesh.receiveShadow = true;
+  mesh.userData.kind = "platform";
+  mesh.userData.platform = p;
+  cityGroup.add(mesh);
+}
+
+// Buildings: each box, with slight color variation
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const roofGeo = new THREE.BoxGeometry(1, 1, 1);
+
+function colorForBuilding(b, mode, stats) {
+  const mc = new THREE.Color(b.mod.color);
+  if (mode === "module") return mc;
+  if (mode === "tests") {
+    const ratio = b.node.lines > 0 ? Math.min(1, b.node.test_lines / b.node.lines) : 0;
+    // cool blue → green → yellow as coverage increases
+    const c = new THREE.Color();
+    c.setHSL(0.62 - ratio * 0.5, 0.6, 0.45);
+    return c;
+  }
+  if (mode === "size") {
+    const t = Math.min(1, b.node.lines / stats.maxLines);
+    const c = new THREE.Color();
+    c.setHSL(0.62 - t * 0.62, 0.6, 0.5);
+    return c;
+  }
+  if (mode === "methods") {
+    const t = Math.min(1, (b.node.methods?.length || 0) / stats.maxMethods);
+    const c = new THREE.Color();
+    c.setHSL(0.78 - t * 0.78, 0.55, 0.5);
+    return c;
+  }
+  return mc;
+}
+
+const stats = {
+  maxLines: Math.max(1, ...buildings.map(b => b.node.lines)),
+  maxMethods: Math.max(1, ...buildings.map(b => b.node.methods?.length || 0))
+};
+
+const buildingGroup = new THREE.Group();
+cityGroup.add(buildingGroup);
+
+let currentColorMode = "module";
+
+function applyColors(mode) {
+  currentColorMode = mode;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const mesh = buildingMeshes[i];
+    if (!mesh) continue;
+    const c = colorForBuilding(b, mode, stats);
+    mesh.material.color = c;
+    if (mesh.userData.roof) {
+      const dark = c.clone().multiplyScalar(0.6);
+      mesh.userData.roof.material.color = dark;
+    }
+  }
+}
+
+for (const b of buildings) {
+  const baseColor = new THREE.Color(b.mod.color);
+  const mat = new THREE.MeshStandardMaterial({
+    color: baseColor,
+    roughness: 0.55, metalness: 0.05,
+    emissive: 0x000000,
+  });
+  const mesh = new THREE.Mesh(boxGeo, mat);
+  mesh.scale.set(b.w, b.height, b.d);
+  mesh.position.set(b.x, b.baseY + b.height/2, b.z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.kind = "building";
+  mesh.userData.building = b;
+  buildingGroup.add(mesh);
+  buildingMeshes.push(mesh);
+  buildingByMesh.set(mesh, b);
+
+  // Roof cap (slightly darker, slightly inset)
+  const roofMat = new THREE.MeshStandardMaterial({ color: baseColor.clone().multiplyScalar(0.6), roughness: 0.7, metalness: 0.05 });
+  const roof = new THREE.Mesh(roofGeo, roofMat);
+  const roofH = Math.min(0.6, b.height * 0.08);
+  roof.scale.set(b.w * 0.86, roofH, b.d * 0.86);
+  roof.position.set(b.x, b.baseY + b.height + roofH/2 - 0.001, b.z);
+  roof.castShadow = true;
+  buildingGroup.add(roof);
+  mesh.userData.roof = roof;
+}
+
+// =====================================================================
+// INTERACTION: hover + click
+// =====================================================================
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let hovered = null;
+let selected = null;
+const tooltip = document.getElementById("tooltip");
+const panel = document.getElementById("panel");
+
+function setHovered(mesh) {
+  if (hovered === mesh) return;
+  if (hovered && hovered !== selected) {
+    hovered.material.emissive.setHex(0x000000);
+    hovered.scale.copy(hovered.userData.origScale || hovered.scale);
+  }
+  hovered = mesh;
+  if (hovered) {
+    if (!hovered.userData.origScale) hovered.userData.origScale = hovered.scale.clone();
+    hovered.material.emissive.setHex(0x222a18);
+    document.body.style.cursor = "pointer";
+  } else {
+    document.body.style.cursor = "";
+  }
+}
+
+function setSelected(mesh) {
+  if (selected) {
+    selected.material.emissive.setHex(0x000000);
+  }
+  selected = mesh;
+  if (selected) {
+    selected.material.emissive.setHex(0x4a3a08);
+    showPanel(selected.userData.building);
+  } else {
+    hidePanel();
+  }
+}
+
+function showTooltip(b, clientX, clientY) {
+  const node = b.node;
+  const summary = node.summary ? `<div class="meta">${escHtml(node.summary).slice(0, 120)}${node.summary.length > 120 ? "…" : ""}</div>` : "";
+  tooltip.innerHTML = `
+    <div class="name">${escHtml(node.name)}</div>
+    <div class="ns">${escHtml(node.namespace || "(no namespace)")}</div>
+    <div class="meta">${node.lines.toLocaleString()} LOC · ${(node.test_lines||0).toLocaleString()} test LOC · ${node.methods?.length || 0} methods · ${b.mod.name}</div>
+    ${summary}
+  `;
+  tooltip.style.left = clientX + "px";
+  tooltip.style.top = clientY + "px";
+  tooltip.classList.add("show");
+}
+function hideTooltip() { tooltip.classList.remove("show"); }
+
+function escHtml(s) {
+  return (s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function showPanel(b) {
+  const node = b.node;
+  document.getElementById("p-title").textContent = node.name;
+  const body = document.getElementById("p-body");
+  const summary = node.summary
+    ? `<div class="desc">${escHtml(node.summary)}</div>`
+    : `<div class="desc empty">(no /// &lt;summary&gt; in source — showing structure only)</div>`;
+  const classes = node.classes && node.classes.length
+    ? `<h3>Classes / types</h3><div class="classes">${node.classes.map(c => `<span class="cls"><span class="kind">${c.kind}</span>${escHtml(c.name)}</span>`).join("")}</div>`
+    : "";
+  let methodsHtml = "";
+  if (node.methods && node.methods.length) {
+    const maxLoc = Math.max(...node.methods.map(m => m.lines || 1));
+    const rows = node.methods.map(m => {
+      const sigParts = (m.signature || "").split(m.name);
+      const sig = sigParts.length > 1
+        ? `${escHtml(sigParts[0])}<span class="mname">${escHtml(m.name)}</span>${escHtml(sigParts.slice(1).join(m.name))}`
+        : `<span class="mname">${escHtml(m.name)}</span>`;
+      return `<tr>
+        <td class="sig">${sig}</td>
+        <td class="${m.summary ? 'sum' : 'sum empty'}">${m.summary ? escHtml(m.summary) : "—"}</td>
+        <td class="loc">${m.lines}</td>
+      </tr>`;
+    }).join("");
+    methodsHtml = `<h3>Methods (${node.methods.length}) — sorted largest first</h3>
+      <table><thead><tr><th>Signature</th><th>Summary</th><th class="loc">LOC</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } else {
+    methodsHtml = `<h3>Methods</h3><div class="desc empty">No methods detected.</div>`;
+  }
+  body.innerHTML = `
+    <div class="crumb">${escHtml(node.rel)}</div>
+    <div class="crumb">namespace ${escHtml(node.namespace) || "<i>none</i>"} · module ${b.mod.name}</div>
+    <div class="stats">
+      <div><div class="num">${node.lines.toLocaleString()}</div><div class="lbl">LOC</div></div>
+      <div><div class="num">${(node.test_lines||0).toLocaleString()}</div><div class="lbl">test LOC</div></div>
+      <div><div class="num">${node.methods?.length || 0}</div><div class="lbl">methods</div></div>
+    </div>
+    ${summary}
+    ${classes}
+    ${methodsHtml}
+  `;
+  panel.classList.add("open");
+}
+function hidePanel() {
+  panel.classList.remove("open");
+  if (selected) {
+    selected.material.emissive.setHex(0x000000);
+    selected = null;
+  }
+}
+document.getElementById("p-close").addEventListener("click", hidePanel);
+
+renderer.domElement.addEventListener("mousemove", (e) => {
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(buildingMeshes, false);
+  if (hits.length) {
+    const mesh = hits[0].object;
+    setHovered(mesh);
+    showTooltip(mesh.userData.building, e.clientX, e.clientY);
+  } else {
+    setHovered(null);
+    hideTooltip();
+  }
+});
+
+renderer.domElement.addEventListener("click", (e) => {
+  // ignore clicks during drag
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(buildingMeshes, false);
+  if (hits.length) {
+    const mesh = hits[0].object;
+    setSelected(mesh);
+    flyTo(mesh.userData.building);
+  } else {
+    setSelected(null);
+  }
+});
+
+// =====================================================================
+// CONTROLS
+// =====================================================================
+function flyTo(b) {
+  const target = new THREE.Vector3(
+    b.x - CITY_SIZE/2,
+    b.baseY + b.height / 2,
+    b.z - CITY_SIZE/2
+  );
+  const dist = Math.max(12, b.height * 1.8 + 18);
+  const camTarget = new THREE.Vector3(target.x + dist * 0.7, target.y + dist * 0.6, target.z + dist * 0.7);
+  animateCamera(camTarget, target, 700);
+}
+
+function animateCamera(toPos, toTarget, dur) {
+  const fromPos = camera.position.clone();
+  const fromTarget = controls.target.clone();
+  const t0 = performance.now();
+  function step(t) {
+    const k = Math.min(1, (t - t0) / dur);
+    const e = k < 0.5 ? 2*k*k : 1 - Math.pow(-2*k+2, 2)/2; // easeInOutQuad
+    camera.position.lerpVectors(fromPos, toPos, e);
+    controls.target.lerpVectors(fromTarget, toTarget, e);
+    if (k < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+document.getElementById("reset-cam").addEventListener("click", () => {
+  animateCamera(HOME_POS.clone(), new THREE.Vector3(0, 0, 0), 700);
+});
+document.getElementById("top-down").addEventListener("click", () => {
+  animateCamera(new THREE.Vector3(0, 130, 0.001), new THREE.Vector3(0, 0, 0), 700);
+});
+
+document.getElementById("colormode").addEventListener("change", (e) => {
+  applyColors(e.target.value);
+});
+
+document.getElementById("search").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  if (!q) {
+    for (const m of buildingMeshes) m.material.opacity = 1, m.material.transparent = false;
+    return;
+  }
+  let firstMatch = null;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    const m = buildingMeshes[i];
+    const hit = b.node.name.toLowerCase().includes(q) ||
+                (b.node.namespace || "").toLowerCase().includes(q) ||
+                (b.node.summary || "").toLowerCase().includes(q);
+    if (hit) {
+      m.material.opacity = 1; m.material.transparent = false;
+      m.material.emissive.setHex(0x4a3a08);
+      if (!firstMatch) firstMatch = b;
+    } else {
+      m.material.transparent = true;
+      m.material.opacity = 0.08;
+      m.material.emissive.setHex(0x000000);
+    }
+  }
+  if (firstMatch) flyTo(firstMatch);
+});
+
+// Keyboard: Esc closes panel
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") hidePanel();
+});
+
+// Window resize
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// =====================================================================
+// HUD STATS + LEGEND
+// =====================================================================
+const totalProd = DATA.modules.reduce((s,m)=>s+m.lines, 0);
+const totalTests = DATA.modules.reduce((s,m)=>s+(m.test_lines||0), 0);
+document.getElementById("meta-line").textContent =
+  `${buildings.length} buildings · ${platforms.length} districts · ${totalProd.toLocaleString()} LOC · ${totalTests.toLocaleString()} test LOC`;
+
+const legend = document.getElementById("legend");
+for (const m of DATA.modules) {
+  const span = document.createElement("span");
+  span.innerHTML = `<i style="background:${m.color}"></i>${m.name}`;
+  legend.appendChild(span);
+}
+
+// =====================================================================
+// RENDER LOOP
+// =====================================================================
+function tick() {
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+tick();
+
+// Hide loader
+setTimeout(() => document.getElementById("loader").classList.add("hidden"), 50);
+setTimeout(() => document.getElementById("loader").remove(), 400);
+</script>
+
+</body>
+</html>

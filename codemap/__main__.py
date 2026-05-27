@@ -34,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ignore", action="append", default=[], help="Folder name to ignore (repeatable)")
     p.add_argument("--tests", action="append", default=[], help="Tests folder to scan for <Name>Tests.* matches (repeatable, relative to PATH)")
     p.add_argument("--open", dest="open_browser", action="store_true", help="Open the generated HTML in your browser")
+    p.add_argument("--city", action="store_true", help="Also emit code-city.html (3D variant) alongside codemap.html")
+    p.add_argument("--city-out", default="code-city.html", help="Output path for --city HTML (default: ./code-city.html)")
     p.add_argument("--quiet", action="store_true", help="Suppress per-module progress output")
     args = p.parse_args(argv)
 
@@ -82,16 +84,29 @@ def main(argv: list[str] | None = None) -> int:
         if not args.quiet:
             print(f"  wrote {out_json}  ({out_json.stat().st_size:,} bytes)", file=sys.stderr)
 
-    # HTML output: inline JSON into the template
-    template = Path(__file__).resolve().parent / "template.html"
+    # HTML output(s): inline JSON into the template(s)
+    payload = json.dumps(out)
+    pkg_dir = Path(__file__).resolve().parent
+
+    template = pkg_dir / "template.html"
     if not template.exists():
         print(f"codemap: template missing at {template}", file=sys.stderr)
         return 3
-    payload = json.dumps(out)
     html = template.read_text().replace("/*__DATA__*/", payload)
     out_html.write_text(html)
     if not args.quiet:
         print(f"  wrote {out_html}  ({out_html.stat().st_size:,} bytes)", file=sys.stderr)
+
+    if args.city:
+        city_template = pkg_dir / "city_template.html"
+        if not city_template.exists():
+            print(f"codemap: city template missing at {city_template}", file=sys.stderr)
+        else:
+            city_html = Path(args.city_out).resolve()
+            html_city = city_template.read_text().replace("/*__DATA__*/", payload)
+            city_html.write_text(html_city)
+            if not args.quiet:
+                print(f"  wrote {city_html}  ({city_html.stat().st_size:,} bytes)", file=sys.stderr)
 
     if args.open_browser:
         webbrowser.open(out_html.as_uri())
