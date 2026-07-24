@@ -12,3 +12,11 @@ __pycache__/
 # nested test setups
 tests/node_modules/
 tests/*.png
+
+# Machine-specific tooling
+.claude/
+.antigravitycli/
+.DS_Store
+
+# Generated QA artifacts (regenerate via tests/codemap-qa.js)
+tests/artifacts/
