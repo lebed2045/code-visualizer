@@ -3,6 +3,12 @@
 Visualize any codebase as a single self-contained interactive HTML treemap.
 Rectangle area = lines of code. Drill folders → files → methods.
 
+![Codemap overview](docs/screenshots/01-overview.png)
+
+Click a module to drill in — breadcrumbs, search, and per-module LOC totals:
+
+![Drilling into a module](docs/screenshots/02-drill-module.png)
+
 ## Install as a Claude Code skill
 
 ```bash
